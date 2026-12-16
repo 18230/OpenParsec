@@ -206,6 +206,7 @@ public class ParsecActivity extends Activity {
         }
         connSessionId = sessionId;
         connPeerId = peerId;
+        macHost = detectMacHost(peerId, getIntent().getStringExtra(HostListActivity.EXTRA_HOST_NAME));
 
         parsec = new Parsec();
         parsec.setLogCallback();
@@ -271,6 +272,11 @@ public class ParsecActivity extends Activity {
                 }));
         // Ctrl+Alt+Del — buried in the menu so it isn't fired by accident
         items.add(new SessionFab.Item("Ctrl+Alt+Del", this::sendCtrlAltDel));
+        items.add(new SessionFab.Item(macHost ? "主机系统: Mac" : "主机系统: Windows", () -> {
+            macHost = !macHost;
+            settings.hostOs(connPeerId, macHost);
+            rebuildSessionFab();
+        }));
         items.add(new SessionFab.Item(
                 virtualGamepad != null ? "Hide gamepad" : "Show gamepad",
                 this::toggleVirtualGamepad));
@@ -959,7 +965,7 @@ public class ParsecActivity extends Activity {
         // so light on = UPPERCASE, light off = lowercase.
         capsOn = event.isCapsLockOn();
         // Mac host: Ctrl acts as Cmd (Ctrl+C/V/Z/A...), Win/Cmd acts as Ctrl.
-        if (settings.swapCtrlCmd()) {
+        if (macHost && settings.swapCtrlCmd()) {
             if (pk == 224) pk = 227; else if (pk == 228) pk = 231;
             else if (pk == 227) pk = 224; else if (pk == 231) pk = 228;
         }
@@ -985,7 +991,7 @@ public class ParsecActivity extends Activity {
             // so a lone Shift never reaches the Mac's input method. Translate a
             // quick lone Shift tap into Ctrl+Space (macOS "select previous input
             // source"), which the host delivers correctly.
-            if (isShift && shiftAlone && settings.shiftSwitchesIme()
+            if (isShift && shiftAlone && macHost && settings.shiftSwitchesIme()
                     && event.getEventTime() - shiftDownAt < 400) {
                 sendKey(224, true);  // Left Ctrl
                 sendKey(44, true);   // Space
@@ -1074,8 +1080,20 @@ public class ParsecActivity extends Activity {
         }
     }
 
+    /** Whether the host is a Mac. Remembered per host; first time guessed from its name. */
+    private boolean macHost = true;
+    private boolean detectMacHost(String peer, String name) {
+        int saved = settings.hostOs(peer);
+        if (saved >= 0) return saved == 1;
+        String n = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        if (n.contains("mac") || n.contains("imac") || n.contains("mini")
+                || n.contains("darwin") || n.contains("apple")) return true;
+        if (n.contains("win") || n.contains("desktop-") || n.contains("pc")) return false;
+        return true; // default Mac until told otherwise
+    }
+
     private SideBar sideBar;
-    private static final int SIDE_BAR_DP = 88;
+    private static final int SIDE_BAR_DP = 64;
     private boolean sideBarEnabled() { return settings != null && !settings.noOverlay(); }
     private int sideBarWidthPx() { return sideBarEnabled() ? dp(SIDE_BAR_DP) : 0; }
     private FrameLayout.LayoutParams surfaceLp() {
@@ -1095,11 +1113,11 @@ public class ParsecActivity extends Activity {
         });
         sideBar.addItem(SideBar.ICON_KEYBOARD, "键盘", this::toggleKeyboard);
         sideBar.addItem(SideBar.ICON_DESKTOP, "显示桌面", () -> {
-            if (settings.swapCtrlCmd()) tapKey(68);   // Mac: F11
+            if (macHost) tapKey(68);   // Mac: F11
             else chord(227, 7);                       // Win+D
         });
         sideBar.addItem(SideBar.ICON_WINDOWS, "展示所有窗口", () -> {
-            if (settings.swapCtrlCmd()) chord(224, 82); // Mac: Ctrl+Up (Mission Control)
+            if (macHost) chord(224, 82); // Mac: Ctrl+Up (Mission Control)
             else chord(227, 43);                        // Win+Tab
         });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(SIDE_BAR_DP),

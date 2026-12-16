@@ -97,6 +97,9 @@ public final class Settings {
     public boolean hideStatusBar() { return sp.getBoolean("hideStatusBar", true); }
     public void hideStatusBar(boolean v) { sp.edit().putBoolean("hideStatusBar", v).apply(); }
 
+    /** Host OS per peer: 1 = Mac, 0 = Windows, -1 = unknown (guess from name). */
+    public int hostOs(String peer) { return peer == null ? -1 : sp.getInt("hostOs_" + peer, -1); }
+    public void hostOs(String peer, boolean mac) { if (peer != null) sp.edit().putInt("hostOs_" + peer, mac ? 1 : 0).apply(); }
     public boolean swapCtrlCmd() { return sp.getBoolean("swapCtrlCmd", true); }
     public void swapCtrlCmd(boolean v) { sp.edit().putBoolean("swapCtrlCmd", v).apply(); }
     public boolean shiftSwitchesIme() { return sp.getBoolean("shiftSwitchesIme", true); }
