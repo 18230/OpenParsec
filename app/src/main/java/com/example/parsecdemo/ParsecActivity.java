@@ -194,7 +194,7 @@ public class ParsecActivity extends Activity {
             int w = r - l;
             int h = b - t;
             if (surface != null && (w != or - ol || h != ob - ot)) {
-                surface.onClientResize(w, h);
+                surface.onClientResize(w - sideBarWidthPx(), h);
             }
         });
 
@@ -230,8 +230,7 @@ public class ParsecActivity extends Activity {
                 placeCursorView(x, y);
             });
             surface.setInputKindListener(this::onHardwareMouseActive);
-            root.addView(surface, 0, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            root.addView(surface, 0, surfaceLp());
             surface.renderInit();
             buildMouseButtonRow();
             buildKeyboardCapture();
@@ -293,6 +292,7 @@ public class ParsecActivity extends Activity {
         items.add(new SessionFab.Item("Disconnect", true, this::finish));
 
         fab = new SessionFab(this, root, items);
+        if (sideBar != null) fab.setReplacedByBar(true);
         fab.setVisible(!settings.noOverlay());
     }
 
@@ -327,13 +327,14 @@ public class ParsecActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.bottomMargin = dp(20);
+        lp.rightMargin = sideBarWidthPx();
         root.addView(mouseButtonRow, lp);
         View wheel = mouseButtonRow.getWheelView();
         if (wheel != null) {
             // Centered in the same 48dp right column as the menu and keyboard buttons.
-            FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(dp(36), dp(132),
+            FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(dp(34), dp(140),
                     Gravity.END | Gravity.CENTER_VERTICAL);
-            wlp.rightMargin = dp(16 + 6);
+            wlp.rightMargin = sideBarWidthPx() + dp(24);
             root.addView(wheel, wlp);
         }
         updateMouseButtonRow();
@@ -811,8 +812,7 @@ public class ParsecActivity extends Activity {
             placeCursorView(x, y);
         });
         surface.setInputKindListener(this::onHardwareMouseActive);
-        root.addView(surface, 0, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(surface, 0, surfaceLp());
         surface.renderInit();
         buildMouseButtonRow();
         buildKeyboardCapture();
@@ -892,13 +892,12 @@ public class ParsecActivity extends Activity {
                         placeCursorView(x, y);
                     });
                     surface.setInputKindListener(this::onHardwareMouseActive);
-                    root.addView(surface, 0, new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    root.addView(surface, 0, surfaceLp());
                     surface.renderInit();
                 }
                 surface.setParsec(parsec);
                 applySettingsToSurface();
-                int w = root.getWidth();
+                int w = root.getWidth() - sideBarWidthPx();
                 int h = root.getHeight();
                 if (w > 0 && h > 0) parsec.clientSetDimensions(w, h);
                 statusView.setVisibility(View.GONE);
@@ -1075,7 +1074,47 @@ public class ParsecActivity extends Activity {
         }
     }
 
+    private SideBar sideBar;
+    private static final int SIDE_BAR_DP = 88;
+    private boolean sideBarEnabled() { return settings != null && !settings.noOverlay(); }
+    private int sideBarWidthPx() { return sideBarEnabled() ? dp(SIDE_BAR_DP) : 0; }
+    private FrameLayout.LayoutParams surfaceLp() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        lp.rightMargin = sideBarWidthPx();
+        return lp;
+    }
+
+    /** UU-style black bar on the right: 操作 / 键盘 / 显示桌面 / 展示所有窗口. */
+    private void buildSideBar() {
+        if (sideBar != null || !sideBarEnabled()) return;
+        sideBar = new SideBar(this);
+        final View[] menuItem = new View[1];
+        menuItem[0] = sideBar.addItem(SideBar.ICON_MENU, "操作", () -> {
+            if (fab != null) fab.toggleMenuAt(menuItem[0]);
+        });
+        sideBar.addItem(SideBar.ICON_KEYBOARD, "键盘", this::toggleKeyboard);
+        sideBar.addItem(SideBar.ICON_DESKTOP, "显示桌面", () -> {
+            if (settings.swapCtrlCmd()) tapKey(68);   // Mac: F11
+            else chord(227, 7);                       // Win+D
+        });
+        sideBar.addItem(SideBar.ICON_WINDOWS, "展示所有窗口", () -> {
+            if (settings.swapCtrlCmd()) chord(224, 82); // Mac: Ctrl+Up (Mission Control)
+            else chord(227, 43);                        // Win+Tab
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(SIDE_BAR_DP),
+                ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
+        root.addView(sideBar, lp);
+        if (fab != null) fab.setReplacedByBar(true);
+    }
+    private void tapKey(int k) { sendKey(k, true); sendKey(k, false); }
+    private void chord(int mod, int k) {
+        sendKey(mod, true); sendKey(k, true); sendKey(k, false); sendKey(mod, false);
+    }
+
     private void buildKeyboardButton() {
+        buildSideBar();
+        if (sideBar != null) return; // the bar's 键盘 item replaces the floating button
         if (keyboardButton != null) return;
         keyboardButton = new ImageButton(this);
         keyboardButton.setImageResource(R.drawable.ic_keyboard);
@@ -1245,7 +1284,7 @@ public class ParsecActivity extends Activity {
      *  surface, based on the host aspect and the surface dimensions. */
     private int computeBottomLetterboxPx() {
         if (root == null) return 0;
-        int sw = root.getWidth();
+        int sw = root.getWidth() - sideBarWidthPx();
         int sh = root.getHeight();
         if (sw <= 0 || sh <= 0) return 0;
         int hostW = settings.hostWidth();

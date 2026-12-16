@@ -100,8 +100,15 @@ public final class SessionFab {
         fab.setOnTouchListener((v, ev) -> onFabTouch(ev));
     }
 
+    private boolean hiddenForBar = false;
+    /** The side bar replaces the floating button. */
+    public void setReplacedByBar(boolean v) {
+        hiddenForBar = v;
+        if (v) fab.setVisibility(View.GONE);
+    }
+
     public void setVisible(boolean visible) {
-        fab.setVisibility(visible ? View.VISIBLE : View.GONE);
+        fab.setVisibility(visible && !hiddenForBar ? View.VISIBLE : View.GONE);
         if (!visible) hideMenu();
     }
 
@@ -122,6 +129,13 @@ public final class SessionFab {
     }
 
     public boolean isMenuOpen() { return menuOpen; }
+
+    /** Open/close the menu next to an external anchor (the side bar item). */
+    private View anchor;
+    public void toggleMenuAt(View anchorView) {
+        anchor = anchorView;
+        toggleMenu();
+    }
 
     public void hideMenu() {
         if (menu != null) {
@@ -262,6 +276,13 @@ public final class SessionFab {
         float fy = fab.getY();
         int fw = fab.getWidth();
         int fh = fab.getHeight();
+        if (anchor != null && anchor.isShown()) {
+            int[] a = new int[2], r = new int[2];
+            anchor.getLocationInWindow(a);
+            root.getLocationInWindow(r);
+            fx = a[0] - r[0]; fy = a[1] - r[1];
+            fw = anchor.getWidth(); fh = anchor.getHeight();
+        }
         float fabCx = fx + fw / 2f;
         float fabCy = fy + fh / 2f;
         int gap = dp(12);

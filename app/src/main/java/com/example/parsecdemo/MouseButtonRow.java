@@ -3,6 +3,7 @@ package com.example.parsecdemo;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -157,10 +158,10 @@ public final class MouseButtonRow extends LinearLayout {
         final int idleBg = 0, idleFg = 0, pressedBg = 1, pressedFg = 1;
 
         LinearLayout.LayoutParams lp = scroll
-                ? new LinearLayout.LayoutParams(dp(36), dp(132))
-                : new LinearLayout.LayoutParams(dp(48), dp(48));
+                ? new LinearLayout.LayoutParams(dp(34), dp(140))
+                : new LinearLayout.LayoutParams(dp(56), dp(56));
         lp.gravity = Gravity.CENTER_VERTICAL;
-        if (!scroll) { lp.leftMargin = dp(14); lp.rightMargin = dp(14); }
+        if (!scroll) { lp.leftMargin = dp(18); lp.rightMargin = dp(18); }
         btn.setLayoutParams(lp);
 
         if (scroll) {
@@ -261,58 +262,52 @@ public final class MouseButtonRow extends LinearLayout {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         MouseGlyph(Context ctx, int which) { super(ctx); this.which = which; }
         void setPressedState(boolean v) { pressed = v; invalidate(); }
-        private float roll = 0f;
+        private float nudge = 0f;
         void rollBy(int ticks) {
-            roll = ((roll - ticks * 0.5f) % 14f + 14f) % 14f;
+            // Wheel follows the finger a little, then springs back.
+            nudge = Math.max(-dp(10), Math.min(dp(10), nudge + (ticks > 0 ? dp(3) : -dp(3))));
             invalidate();
+            removeCallbacks(springBack);
+            postDelayed(springBack, 90);
         }
+        private final Runnable springBack = new Runnable() {
+            @Override public void run() {
+                nudge *= 0.5f;
+                if (Math.abs(nudge) < 1f) nudge = 0f; else postDelayed(this, 16);
+                invalidate();
+            }
+        };
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
             int accent = 0xFF3B82F6;
             p.setStyle(Paint.Style.FILL);
             if (which == MOUSE_MIDDLE) {
-                // UU-style wheel: a recessed slot with a ribbed wheel inside
-                // that visibly rolls as you drag.
+                // UU-style: grey slot, white wheel with dark rim inside it,
+                // blue up/down arrows and a dot; the wheel nudges as it rolls.
                 float rad = w / 2f;
-                p.setColor(0xB3202124);
+                p.setColor(pressed ? 0xD0B0B0B4 : 0xB0A8A8AC);
                 c.drawRoundRect(0, 0, w, h, rad, rad, p);
-                float inset = dp(5);
-                float wl = inset, wr = w - inset, wt = inset * 1.6f, wb = h - inset * 1.6f;
-                float wrad = (wr - wl) / 2f;
-                android.graphics.LinearGradient g = new android.graphics.LinearGradient(
-                        0, wt, 0, wb,
-                        new int[]{0xFF3A3A3D, 0xFFB8B8BC, 0xFFE6E6EA, 0xFFB8B8BC, 0xFF3A3A3D},
-                        new float[]{0f, 0.25f, 0.5f, 0.75f, 1f},
-                        android.graphics.Shader.TileMode.CLAMP);
-                p.setShader(g);
-                if (pressed) p.setAlpha(230);
-                c.drawRoundRect(wl, wt, wr, wb, wrad, wrad, p);
-                p.setShader(null);
-                p.setAlpha(255);
-                // Ribs: spaced on a virtual cylinder, compressed toward the ends.
-                c.save();
-                c.clipRect(wl, wt, wr, wb);
-                float cy = (wt + wb) / 2f, half = (wb - wt) / 2f;
-                p.setStrokeWidth(dp(1));
-                int ribs = 14;
-                double step = Math.PI / ribs;
-                for (int i = 0; i < ribs; i++) {
-                    double ang = -Math.PI / 2 + ((i + roll) % ribs) * step;
-                    if (ang < -Math.PI / 2 + 0.05 || ang > Math.PI / 2 - 0.05) continue;
-                    float y = cy + (float) Math.sin(ang) * half;
-                    float shade = (float) Math.cos(ang);
-                    int dark = (int) (40 + 60 * (1 - shade));
-                    p.setColor(android.graphics.Color.argb((int)(120 + 120 * shade), dark, dark, dark + 4));
-                    c.drawLine(wl + dp(3), y, wr - dp(3), y, p);
-                }
-                c.restore();
-                if (pressed) {
-                    p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(dp(2));
-                    p.setColor(0xFF3B82F6);
-                    c.drawRoundRect(dp(1), dp(1), w - dp(1), h - dp(1), rad, rad, p);
-                    p.setStyle(Paint.Style.FILL);
-                }
+                float ww = w - dp(4), wh = h * 0.46f;
+                float wl = (w - ww) / 2f;
+                float wt = (h - wh) / 2f + nudge;
+                RectF body = new RectF(wl, wt, wl + ww, wt + wh);
+                p.setColor(0xFFF3F4F6);
+                c.drawRoundRect(body, dp(8), dp(8), p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(2));
+                p.setColor(0xFF111827);
+                c.drawRoundRect(body, dp(8), dp(8), p);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0xFF3B82F6);
+                float cx = body.centerX(), ah = ww * 0.22f;
+                float upY = body.top + wh * 0.16f, dnY = body.bottom - wh * 0.16f;
+                android.graphics.Path up = new android.graphics.Path();
+                up.moveTo(cx, upY); up.lineTo(cx - ah, upY + ah); up.lineTo(cx + ah, upY + ah); up.close();
+                c.drawPath(up, p);
+                android.graphics.Path dn = new android.graphics.Path();
+                dn.moveTo(cx, dnY); dn.lineTo(cx - ah, dnY - ah); dn.lineTo(cx + ah, dnY - ah); dn.close();
+                c.drawPath(dn, p);
+                c.drawCircle(cx, body.centerY(), ww * 0.14f, p);
                 return;
             }
             float r = Math.min(w, h) / 2f;
