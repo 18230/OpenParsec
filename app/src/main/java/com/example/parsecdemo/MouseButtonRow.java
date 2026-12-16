@@ -48,25 +48,15 @@ public final class MouseButtonRow extends LinearLayout {
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER);
 
-        // Pill-shaped translucent container.
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        int container = MaterialUi.color(ctx,
-                com.google.android.material.R.attr.colorSurfaceContainerHigh);
-        // Apply ~85% alpha so the host content shows through faintly.
-        bg.setColor((container & 0x00FFFFFF) | 0xD9000000);
-        bg.setCornerRadius(dp(28));
-        setBackground(bg);
-        int hp = dp(8);
-        int vp = dp(6);
-        setPadding(hp, vp, hp, vp);
+        // UU-Remote style: no container, just floating round mouse buttons
+        // and a vertical wheel strip; the grip moves the whole cluster.
+        setPadding(dp(4), dp(4), dp(4), dp(4));
+        setClipChildren(false);
 
         addView(makeDragHandle(ctx));
         addView(makeButton(ctx, "L", MOUSE_LEFT,   false));
-        addView(divider(ctx));
-        addView(makeButton(ctx, "M", MOUSE_MIDDLE, true));
-        addView(divider(ctx));
         addView(makeButton(ctx, "R", MOUSE_RIGHT,  false));
+        addView(makeButton(ctx, "M", MOUSE_MIDDLE, true));
     }
 
     private View makeDragHandle(Context ctx) {
@@ -153,34 +143,17 @@ public final class MouseButtonRow extends LinearLayout {
     }
 
     private View makeButton(Context ctx, String label, final int parsecButton, final boolean scroll) {
-        final FrameLayout btn = new FrameLayout(ctx);
-        final GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        final int idleBg = MaterialUi.color(ctx,
-                com.google.android.material.R.attr.colorSurfaceContainerHighest);
-        final int idleFg = MaterialUi.color(ctx,
-                com.google.android.material.R.attr.colorOnSurface);
-        final int pressedBg = MaterialUi.color(ctx,
-                com.google.android.material.R.attr.colorPrimaryContainer);
-        final int pressedFg = MaterialUi.color(ctx,
-                com.google.android.material.R.attr.colorOnPrimaryContainer);
-        bg.setColor(idleBg);
-        bg.setCornerRadius(dp(20));
-        btn.setBackground(bg);
+        final MouseGlyph btn = new MouseGlyph(ctx, parsecButton);
+        final MouseGlyph bg = btn;
+        final MouseGlyph t = btn;
+        final int idleBg = 0, idleFg = 0, pressedBg = 1, pressedFg = 1;
 
-        final TextView t = new TextView(ctx);
-        t.setText(label);
-        t.setTextColor(idleFg);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        t.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER);
-        btn.addView(t, tlp);
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), dp(44));
-        lp.leftMargin = dp(4);
-        lp.rightMargin = dp(4);
+        LinearLayout.LayoutParams lp = scroll
+                ? new LinearLayout.LayoutParams(dp(46), dp(132))
+                : new LinearLayout.LayoutParams(dp(72), dp(72));
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        lp.leftMargin = dp(6);
+        lp.rightMargin = dp(6);
         btn.setLayoutParams(lp);
 
         if (scroll) {
@@ -206,8 +179,8 @@ public final class MouseButtonRow extends LinearLayout {
             btn.setOnTouchListener((v, ev) -> {
                 switch (ev.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        bg.setColor(pressedBg);
-                        t.setTextColor(pressedFg);
+                        bg.setPressedState(true);
+                        
                         downAtMs[0] = System.currentTimeMillis();
                         lastY[0] = ev.getRawY();
                         accumY[0] = 0f;
@@ -230,16 +203,16 @@ public final class MouseButtonRow extends LinearLayout {
                         return true;
                     }
                     case MotionEvent.ACTION_UP:
-                        bg.setColor(idleBg);
-                        t.setTextColor(idleFg);
+                        bg.setPressedState(false);
+                        
                         if (!hasScrolled[0]) {
                             long dt = System.currentTimeMillis() - downAtMs[0];
                             if (dt < MIDDLE_CLICK_MAX_MS) listener.onMiddleClick();
                         }
                         return true;
                     case MotionEvent.ACTION_CANCEL:
-                        bg.setColor(idleBg);
-                        t.setTextColor(idleFg);
+                        bg.setPressedState(false);
+                        
                         return true;
                 }
                 return false;
@@ -248,14 +221,14 @@ public final class MouseButtonRow extends LinearLayout {
             btn.setOnTouchListener((v, ev) -> {
                 switch (ev.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        bg.setColor(pressedBg);
-                        t.setTextColor(pressedFg);
+                        bg.setPressedState(true);
+                        
                         listener.onButton(parsecButton, true);
                         return true;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        bg.setColor(idleBg);
-                        t.setTextColor(idleFg);
+                        bg.setPressedState(false);
+                        
                         listener.onButton(parsecButton, false);
                         return true;
                 }
@@ -269,6 +242,56 @@ public final class MouseButtonRow extends LinearLayout {
      *  and fire a middle-click after release. Above it, the user was holding
      *  to scroll and no click should fire. */
     private static final long MIDDLE_CLICK_MAX_MS = 220L;
+
+    /** Translucent grey disc with a mouse drawn on it (left or right half lit),
+     *  or for the middle button a vertical wheel strip with arrows. */
+    private final class MouseGlyph extends View {
+        private final int which;
+        private boolean pressed;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        MouseGlyph(Context ctx, int which) { super(ctx); this.which = which; }
+        void setPressedState(boolean v) { pressed = v; invalidate(); }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            int accent = 0xFF3B82F6;
+            p.setStyle(Paint.Style.FILL);
+            if (which == MOUSE_MIDDLE) {
+                p.setColor(pressed ? 0xCC9CA3AF : 0x99A0A0A0);
+                c.drawRoundRect(0, 0, w, h, w / 2f, w / 2f, p);
+                float cx = w / 2f, ah = w * 0.18f;
+                p.setColor(accent);
+                android.graphics.Path up = new android.graphics.Path();
+                up.moveTo(cx, h * 0.12f); up.lineTo(cx - ah, h * 0.12f + ah); up.lineTo(cx + ah, h * 0.12f + ah); up.close();
+                c.drawPath(up, p);
+                android.graphics.Path dn = new android.graphics.Path();
+                dn.moveTo(cx, h * 0.88f); dn.lineTo(cx - ah, h * 0.88f - ah); dn.lineTo(cx + ah, h * 0.88f - ah); dn.close();
+                c.drawPath(dn, p);
+                c.drawCircle(cx, h / 2f, w * 0.13f, p);
+                return;
+            }
+            float r = Math.min(w, h) / 2f;
+            p.setColor(pressed ? 0xCC9CA3AF : 0x99A0A0A0);
+            c.drawCircle(w / 2f, h / 2f, r, p);
+            // mouse body
+            float bw = r * 0.8f, bh = r * 1.05f;
+            float l = w / 2f - bw / 2f, t = h / 2f - bh / 2f;
+            android.graphics.RectF body = new android.graphics.RectF(l, t, l + bw, t + bh);
+            p.setColor(0xFFF3F4F6);
+            c.drawRoundRect(body, bw / 2f, bw / 2f, p);
+            // lit half
+            c.save();
+            c.clipRect(which == MOUSE_LEFT ? l : w / 2f, t, which == MOUSE_LEFT ? w / 2f : l + bw, t + bh * 0.42f);
+            p.setColor(pressed ? 0xFF1D4ED8 : accent);
+            c.drawRoundRect(body, bw / 2f, bw / 2f, p);
+            c.restore();
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(2));
+            p.setColor(0xFF111827);
+            c.drawRoundRect(body, bw / 2f, bw / 2f, p);
+            c.drawLine(w / 2f, t, w / 2f, t + bh * 0.42f, p);
+            c.drawLine(l, t + bh * 0.42f, l + bw, t + bh * 0.42f, p);
+        }
+    }
 
     private View divider(Context ctx) {
         View v = new View(ctx);

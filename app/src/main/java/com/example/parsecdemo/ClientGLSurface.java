@@ -24,6 +24,38 @@ public class ClientGLSurface extends GLSurfaceView {
     public interface TrackpadListener {
         void onTrackpadCursorChanged(float x, float y, boolean visible);
     }
+    /** Fired when input switches between a real mouse and finger touch. */
+    public interface InputKindListener {
+        void onHardwareMouseActive(boolean active);
+    }
+    private InputKindListener inputKindListener;
+    private volatile boolean hardwareMouseActive = false;
+    public void setInputKindListener(InputKindListener l) { inputKindListener = l; }
+    public boolean isHardwareMouseActive() { return hardwareMouseActive; }
+    /** A mouse device went away: fall back to the drawn touchpad cursor. */
+    public void hardwareMouseRemoved() { markMouse(false); if (trackpadMode) notifyCursor(true); }
+    private void markMouse(final boolean active) {
+        if (hardwareMouseActive == active) return;
+        hardwareMouseActive = active;
+        post(() -> { if (inputKindListener != null) inputKindListener.onHardwareMouseActive(active); });
+    }
+
+    // Long-press (hold still) then drag = left-button drag, like UU Remote.
+    private static final long LONG_PRESS_DRAG_MS = 380L;
+    private boolean longPressDragActive = false;
+    private final Runnable longPressDragStart = () -> {
+        if (!longPressDragArmed) return;
+        longPressDragArmed = false;
+        longPressDragActive = true;
+        sendButton(true);
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+    };
+    private boolean longPressDragArmed = false;
+    private int dragPointerId = -1;
+    private void cancelLongPressDrag() {
+        longPressDragArmed = false;
+        removeCallbacks(longPressDragStart);
+    }
 
     private Parsec parsec;
     private final Object parsecLock = new Object();
@@ -401,7 +433,8 @@ public class ClientGLSurface extends GLSurfaceView {
         // External mouse / trackpad input (Bluetooth, USB, DeX, ChromeOS) —
         // route to a dedicated handler so right-click + middle-click +
         // wheel land on the right host buttons.
-        if (isMouseSource(ev)) return handleMouseTouchEvent(ev);
+        if (isMouseSource(ev)) { markMouse(true); return handleMouseTouchEvent(ev); }
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) markMouse(false);
 
         // Zoom mode is opt-in via the FAB. When it's OFF, every touch flows
         // straight to the regular trackpad / direct handler — pinches become
@@ -482,6 +515,7 @@ public class ClientGLSurface extends GLSurfaceView {
     public boolean onGenericMotionEvent(MotionEvent ev) {
         if (!parsecAlive) return false;
         if (!isMouseSource(ev)) return super.onGenericMotionEvent(ev);
+        markMouse(true);
         int action = ev.getActionMasked();
         if (action == MotionEvent.ACTION_HOVER_MOVE
                 || action == MotionEvent.ACTION_HOVER_ENTER
@@ -495,6 +529,7 @@ public class ClientGLSurface extends GLSurfaceView {
                 sendAbsoluteMotionMapped(ev.getX(), ev.getY());
                 lastMouseRawX = ev.getX();
                 lastMouseRawY = ev.getY();
+                cursorX = ev.getX(); cursorY = ev.getY();
             }
             return true;
         }
@@ -547,6 +582,7 @@ public class ClientGLSurface extends GLSurfaceView {
             sendAbsoluteMotionMapped(ev.getX(), ev.getY());
             lastMouseRawX = ev.getX();
             lastMouseRawY = ev.getY();
+            cursorX = ev.getX(); cursorY = ev.getY();
         }
 
         int now = ev.getButtonState();
@@ -693,9 +729,24 @@ public class ClientGLSurface extends GLSurfaceView {
                 // Consume the trigger either way so a slow third tap doesn't
                 // re-engage drag.
                 lastTapUpMs = 0L;
+                cancelLongPressDrag();
+                if (!tapTapHoldDragActive && !externalButtonHeld && !scrollMode) {
+                    longPressDragArmed = true;
+                    postDelayed(longPressDragStart, LONG_PRESS_DRAG_MS);
+                }
                 return true;
             }
             case MotionEvent.ACTION_POINTER_DOWN: {
+                cancelLongPressDrag();
+                if (longPressDragActive) {
+                    // Holding with one finger, moving with another: keep dragging
+                    // and follow the newest finger.
+                    int ni = ev.getActionIndex();
+                    dragPointerId = ev.getPointerId(ni);
+                    lastX = ev.getX(ni);
+                    lastY = ev.getY(ni);
+                    return true;
+                }
                 // Second finger → two-finger scroll. If a tap-tap-hold drag was
                 // in progress, release the left button so we don't drag-select.
                 if (tapTapHoldDragActive) {
@@ -723,10 +774,19 @@ public class ClientGLSurface extends GLSurfaceView {
                     if (pointers >= 2) updateTwoFingerScroll(ev);
                     return true;
                 }
-                float dx = ev.getX() - lastX;
-                float dy = ev.getY() - lastY;
-                lastX = ev.getX();
-                lastY = ev.getY();
+                if (longPressDragArmed) {
+                    float mx = ev.getX() - downX, my = ev.getY() - downY;
+                    if (mx * mx + my * my > TAP_SLOP_PX * TAP_SLOP_PX) cancelLongPressDrag();
+                }
+                int pi = 0;
+                if (longPressDragActive && dragPointerId >= 0) {
+                    int f = ev.findPointerIndex(dragPointerId);
+                    if (f >= 0) pi = f;
+                }
+                float dx = ev.getX(pi) - lastX;
+                float dy = ev.getY(pi) - lastY;
+                lastX = ev.getX(pi);
+                lastY = ev.getY(pi);
                 if (scrollMode) {
                     // Middle-button scroll mode: vertical drag → wheel ticks.
                     scrollAccum += dy;
@@ -753,6 +813,9 @@ public class ClientGLSurface extends GLSurfaceView {
                 // huge cursor jump from stale ACTION_DOWN coordinates.
                 int upIdx = ev.getActionIndex();
                 int remainingIdx = upIdx == 0 ? 1 : 0;
+                if (longPressDragActive && remainingIdx < ev.getPointerCount()) {
+                    dragPointerId = ev.getPointerId(remainingIdx);
+                }
                 if (remainingIdx < ev.getPointerCount()) {
                     lastX = ev.getX(remainingIdx);
                     lastY = ev.getY(remainingIdx);
@@ -760,6 +823,13 @@ public class ClientGLSurface extends GLSurfaceView {
                 return true;
             }
             case MotionEvent.ACTION_UP: {
+                cancelLongPressDrag();
+                if (longPressDragActive) {
+                    longPressDragActive = false;
+                    dragPointerId = -1;
+                    sendButton(false);
+                    return true;
+                }
                 if (twoFingerScroll) {
                     maybeFireTwoFingerTap(ev);
                     twoFingerScroll = false;
@@ -788,6 +858,8 @@ public class ClientGLSurface extends GLSurfaceView {
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
+                cancelLongPressDrag();
+                if (longPressDragActive) { longPressDragActive = false; sendButton(false); }
                 if (twoFingerScroll) twoFingerScroll = false;
                 if (tapTapHoldDragActive) {
                     sendButton(false);
@@ -900,8 +972,9 @@ public class ClientGLSurface extends GLSurfaceView {
         }
     }
 
-    private void notifyCursor(final boolean visible) {
+    private void notifyCursor(boolean visibleIn) {
         if (trackpadListener == null) return;
+        final boolean visible = visibleIn && !hardwareMouseActive;
         final float x = cursorX;
         final float y = cursorY;
         post(new Runnable() {

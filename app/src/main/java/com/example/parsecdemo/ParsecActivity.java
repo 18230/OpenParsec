@@ -182,6 +182,10 @@ public class ParsecActivity extends Activity {
 
         setContentView(root);
         root.requestFocus();
+        try {
+            ((android.hardware.input.InputManager) getSystemService(Context.INPUT_SERVICE))
+                    .registerInputDeviceListener(mouseDeviceListener, null);
+        } catch (Throwable ignored) {}
         applyImmersive(); // re-apply now that root exists so insets are consumed
 
         // React to layout changes (fold/unfold, rotation, IME). Pushes new dimensions
@@ -225,6 +229,7 @@ public class ParsecActivity extends Activity {
                 if (!visible) { cursorView.setVisibility(View.GONE); return; }
                 placeCursorView(x, y);
             });
+            surface.setInputKindListener(this::onHardwareMouseActive);
             root.addView(surface, 0, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             surface.renderInit();
@@ -339,8 +344,42 @@ public class ParsecActivity extends Activity {
         mouseButtonRow.setY(Math.min(Math.max(0, sy), maxY));
     }
 
+    /** Real mouse in use: hide the drawn arrow and the on-screen buttons;
+     *  finger touch again: bring them back. */
+    private void onHardwareMouseActive(boolean active) {
+        if (active && cursorView != null) cursorView.setVisibility(View.GONE);
+        updateMouseButtonRow();
+    }
+
+    private final android.hardware.input.InputManager.InputDeviceListener mouseDeviceListener =
+            new android.hardware.input.InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int id) {}
+        @Override public void onInputDeviceChanged(int id) {}
+        @Override public void onInputDeviceRemoved(int id) {
+            if (surface != null && surface.isHardwareMouseActive() && !anyMouseConnected()) {
+                surface.hardwareMouseRemoved();
+            }
+        }
+    };
+
+    private boolean anyMouseConnected() {
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            android.view.InputDevice d = android.view.InputDevice.getDevice(id);
+            if (d == null || d.isVirtual()) continue;
+            int src = d.getSources();
+            if ((src & android.view.InputDevice.SOURCE_MOUSE) == android.view.InputDevice.SOURCE_MOUSE
+                    || (src & android.view.InputDevice.SOURCE_MOUSE_RELATIVE) == android.view.InputDevice.SOURCE_MOUSE_RELATIVE
+                    || (src & android.view.InputDevice.SOURCE_TOUCHPAD) == android.view.InputDevice.SOURCE_TOUCHPAD) return true;
+        }
+        return false;
+    }
+
     private void updateMouseButtonRow() {
         if (mouseButtonRow == null) return;
+        if (surface != null && surface.isHardwareMouseActive()) {
+            mouseButtonRow.setVisibility(View.GONE);
+            return;
+        }
         // Show only in touchpad mode; in direct mode the user taps the screen directly.
         mouseButtonRow.setVisibility(settings.isTouchpadMode() && settings.showMouseButtons()
                 && !settings.noOverlay()
@@ -764,6 +803,7 @@ public class ParsecActivity extends Activity {
             if (!visible) { cursorView.setVisibility(View.GONE); return; }
             placeCursorView(x, y);
         });
+        surface.setInputKindListener(this::onHardwareMouseActive);
         root.addView(surface, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         surface.renderInit();
@@ -844,6 +884,7 @@ public class ParsecActivity extends Activity {
                         if (!visible) { cursorView.setVisibility(View.GONE); return; }
                         placeCursorView(x, y);
                     });
+                    surface.setInputKindListener(this::onHardwareMouseActive);
                     root.addView(surface, 0, new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                     surface.renderInit();
@@ -1568,6 +1609,10 @@ public class ParsecActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try {
+            ((android.hardware.input.InputManager) getSystemService(Context.INPUT_SERVICE))
+                    .unregisterInputDeviceListener(mouseDeviceListener);
+        } catch (Throwable ignored) {}
         stopHealthWatchdog();
         stopIoPump();
         if (surface != null) surface.shutdown();
