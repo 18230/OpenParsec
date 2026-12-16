@@ -43,6 +43,8 @@ public class ClientGLSurface extends GLSurfaceView {
     // Long-press (hold still) then drag = left-button drag, like UU Remote.
     private static final long LONG_PRESS_DRAG_MS = 380L;
     private boolean longPressDragActive = false;
+    private boolean longPressDragArmed = false;
+    private int dragPointerId = -1;
     private final Runnable longPressDragStart = () -> {
         if (!longPressDragArmed) return;
         longPressDragArmed = false;
@@ -50,8 +52,6 @@ public class ClientGLSurface extends GLSurfaceView {
         sendButton(true);
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
     };
-    private boolean longPressDragArmed = false;
-    private int dragPointerId = -1;
     private void cancelLongPressDrag() {
         longPressDragArmed = false;
         removeCallbacks(longPressDragStart);
