@@ -487,7 +487,13 @@ public class HostListActivity extends AppCompatActivity {
         connect.setText(h.online ? "Connect" : "Offline");
         connect.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         connect.setEnabled(h.online && !h.peerId.isEmpty());
-        connect.setOnClickListener(v -> connectTo(h));
+        connect.setOnClickListener(v -> {
+            // Instant feedback while the session screen opens.
+            connect.setEnabled(false);
+            connect.setText("连接中…");
+            pendingConnectButton = connect;
+            connectTo(h);
+        });
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
         inner.addView(connect, cLp);
@@ -501,6 +507,18 @@ public class HostListActivity extends AppCompatActivity {
         lp.bottomMargin = dp(12);
         card.setLayoutParams(lp);
         return card;
+    }
+
+    private MaterialButton pendingConnectButton;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingConnectButton != null) {
+            pendingConnectButton.setEnabled(true);
+            pendingConnectButton.setText("Connect");
+            pendingConnectButton = null;
+        }
     }
 
     private void connectTo(ParsecApi.Host h) {

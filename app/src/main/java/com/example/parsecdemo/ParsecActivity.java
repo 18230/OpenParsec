@@ -55,6 +55,8 @@ public class ParsecActivity extends Activity {
     private Parsec parsec;
     private ClientGLSurface surface;
     private TextView statusView;
+    private android.widget.ProgressBar connectSpinner;
+    private void stopSpinner() { if (connectSpinner != null) connectSpinner.setVisibility(View.GONE); }
     private View cursorView;
     private FrameLayout root;
     private FrameLayout debugGrid;
@@ -158,8 +160,20 @@ public class ParsecActivity extends Activity {
         root.setClipToPadding(false);
         root.setFitsSystemWindows(false);
 
-        statusView = new TextView(this);
-        statusView.setText("Connecting…");
+        // Spinner shown together with the status text while connecting.
+        connectSpinner = new android.widget.ProgressBar(this);
+        connectSpinner.setIndeterminate(true);
+        FrameLayout.LayoutParams spLp = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER);
+        spLp.bottomMargin = dp(70);
+        root.addView(connectSpinner, spLp);
+        statusView = new TextView(this) {
+            @Override public void setVisibility(int v) {
+                super.setVisibility(v);
+                if (connectSpinner != null) connectSpinner.setVisibility(v);
+            }
+        };
+        String hn = getIntent().getStringExtra(HostListActivity.EXTRA_HOST_NAME);
+        statusView.setText(hn != null ? "正在连接 " + hn + " …" : "正在连接…");
         statusView.setTextColor(getResources().getColor(R.color.opForeground));
         statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         statusView.setGravity(Gravity.CENTER);
@@ -202,6 +216,7 @@ public class ParsecActivity extends Activity {
         String peerId = getIntent().getStringExtra(HostListActivity.EXTRA_PEER_ID);
         if (sessionId == null || peerId == null) {
             statusView.setText("Missing session/peer.");
+            stopSpinner();
             return;
         }
         connSessionId = sessionId;
@@ -211,49 +226,21 @@ public class ParsecActivity extends Activity {
         parsec = new Parsec();
         parsec.setLogCallback();
         parsec.init();
-        int e = connectWithConfig(parsec, sessionId, peerId);
-        // If the first attempt fails (very common when reconnecting to a host
-        // we just disconnected from — Parsec's relay holds the stale session
-        // warm on the host for ~1-2s), schedule up to 3 deferred retries with
-        // 1500ms spacing. Retries happen off the main thread to avoid ANR.
-        if (e != parsec.PARSEC_OK) {
-            scheduleConnectRetry(1);
-            return;
-        }
-        if (e == parsec.PARSEC_OK) {
-            statusView.setVisibility(View.GONE);
-            surface = new ClientGLSurface(getApplicationContext());
-            surface.setParsec(parsec);
-            applySettingsToSurface();
-            surface.setTrackpadListener((x, y, visible) -> {
-                if (cursorView == null) return;
-                if (!visible) { cursorView.setVisibility(View.GONE); return; }
-                placeCursorView(x, y);
+        // Connect off the UI thread so the loading screen shows immediately
+        // instead of the host list freezing until the handshake finishes.
+        new Thread(() -> {
+            final int e = connectWithConfig(parsec, sessionId, peerId);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (e == parsec.PARSEC_OK) {
+                    setupAfterConnect();
+                } else {
+                    // Common right after a disconnect: the relay holds the old
+                    // session for ~1-2s, so retry a few times.
+                    scheduleConnectRetry(1);
+                }
             });
-            surface.setInputKindListener(this::onHardwareMouseActive);
-            root.addView(surface, 0, surfaceLp());
-            surface.renderInit();
-            buildMouseButtonRow();
-            buildKeyboardCapture();
-            buildKeyboardButton();
-            buildImeAccessoryBar();
-            if (DEBUG_GRID) {
-                root.post(() -> {
-                    debugGrid = DebugGrid.install(this, root, DEBUG_TILE_PX, DEBUG_GAP_PX);
-                });
-            } else if (STEALTH_GRID) {
-                root.post(() -> {
-                    // 4 invisible corner anchors keep the SurfaceView routed
-                    // through the window compositor so overlay views render on top.
-                    debugGrid = DebugGrid.installCornerAnchors(this, root);
-                });
-            }
-            startHealthWatchdog();
-            startIoPump();
-        } else {
-            statusView.setText("clientConnect failed (code " + e + ")");
-            Toast.makeText(this, "Connect failed: " + e, Toast.LENGTH_LONG).show();
-        }
+        }, "ParsecConnect").start();
     }
 
     private void buildSessionFab() {
@@ -780,12 +767,13 @@ public class ParsecActivity extends Activity {
      *  1-based for the retry (1 = first retry, 2 = second, etc.). */
     private void scheduleConnectRetry(final int attempt) {
         if (attempt > 3) {
-            statusView.setText("Connect failed after retries.");
+            statusView.setText("连接失败，请返回重试");
+            stopSpinner();
             Toast.makeText(this, "Couldn't reach host. Tap a host again to retry.",
                     Toast.LENGTH_LONG).show();
             return;
         }
-        statusView.setText("Connecting… (retry " + attempt + ")");
+        statusView.setText("正在连接…（重试 " + attempt + "）");
         new android.os.Handler(getMainLooper()).postDelayed(() -> {
             if (isFinishing() || isDestroyed() || parsec == null) return;
             new Thread(() -> {
