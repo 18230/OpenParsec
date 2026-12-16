@@ -902,10 +902,30 @@ public class ParsecActivity extends Activity {
         int pk = KeyMap.fromAndroidKey(kc);
         if (pk == 0) return false;
         int a = event.getAction();
-        if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) sendKey(pk, true);
-        else if (a == KeyEvent.ACTION_UP) sendKey(pk, false);
+        boolean isShift = kc == KeyEvent.KEYCODE_SHIFT_LEFT || kc == KeyEvent.KEYCODE_SHIFT_RIGHT;
+        if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            if (isShift) { shiftAlone = true; shiftDownAt = event.getEventTime(); }
+            else shiftAlone = false;
+            sendKey(pk, true);
+        } else if (a == KeyEvent.ACTION_UP) {
+            sendKey(pk, false);
+            // The Parsec macOS host injects modifier-only presses with keyCode 0,
+            // so a lone Shift never reaches the Mac's input method. Translate a
+            // quick lone Shift tap into Ctrl+Space (macOS "select previous input
+            // source"), which the host delivers correctly.
+            if (isShift && shiftAlone && settings.shiftSwitchesIme()
+                    && event.getEventTime() - shiftDownAt < 400) {
+                sendKey(224, true);  // Left Ctrl
+                sendKey(44, true);   // Space
+                sendKey(44, false);
+                sendKey(224, false);
+            }
+            if (isShift) shiftAlone = false;
+        }
         return true;
     }
+    private boolean shiftAlone = false;
+    private long shiftDownAt = 0L;
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {

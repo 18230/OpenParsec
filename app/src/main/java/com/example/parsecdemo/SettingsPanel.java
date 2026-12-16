@@ -157,6 +157,8 @@ public final class SettingsPanel {
         misc.addView(rowToggle(a, "Show Keyboard Button", s.showKeyboardButton(), s::showKeyboardButton));
         addDivider(a, misc);
         misc.addView(rowToggle(a, "Show Mouse Buttons (L/M/R)", s.showMouseButtons(), s::showMouseButtons));
+        addDivider(a, misc);
+        misc.addView(rowToggle(a, "Shift tap = Ctrl+Space (Mac IME)", s.shiftSwitchesIme(), s::shiftSwitchesIme));
         list.addView(misc);
 
         // About — version + manual update check
