@@ -330,9 +330,10 @@ public class ParsecActivity extends Activity {
         root.addView(mouseButtonRow, lp);
         View wheel = mouseButtonRow.getWheelView();
         if (wheel != null) {
-            FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(dp(30), dp(132),
+            // Centered in the same 48dp right column as the menu and keyboard buttons.
+            FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(dp(36), dp(132),
                     Gravity.END | Gravity.CENTER_VERTICAL);
-            wlp.rightMargin = dp(20);
+            wlp.rightMargin = dp(16 + 6);
             root.addView(wheel, wlp);
         }
         updateMouseButtonRow();
@@ -952,12 +953,12 @@ public class ParsecActivity extends Activity {
         // Caps Lock: the Parsec macOS host can't toggle the Mac's caps state,
         // so keep it locally and type letters with Shift while it's on.
         if (pk == 57) {
-            if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                capsOn = !capsOn;
-                shiftAlone = false;
-            }
+            if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) shiftAlone = false;
             return true;
         }
+        // Follow the keyboard's own Caps Lock state (the one driving its LED),
+        // so light on = UPPERCASE, light off = lowercase.
+        capsOn = event.isCapsLockOn();
         // Mac host: Ctrl acts as Cmd (Ctrl+C/V/Z/A...), Win/Cmd acts as Ctrl.
         if (settings.swapCtrlCmd()) {
             if (pk == 224) pk = 227; else if (pk == 228) pk = 231;
@@ -1087,7 +1088,11 @@ public class ParsecActivity extends Activity {
         keyboardButton.setBackground(bg);
         keyboardButton.setOnClickListener(v -> toggleKeyboard());
 
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(44), dp(44),
+        int kp = dp(12);
+        keyboardButton.setPadding(kp, kp, kp, kp);
+        keyboardButton.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        // Same 48dp size and same right column as the menu button and wheel.
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(48), dp(48),
                 Gravity.BOTTOM | Gravity.END);
         lp.bottomMargin = dp(16);
         lp.rightMargin = dp(16);

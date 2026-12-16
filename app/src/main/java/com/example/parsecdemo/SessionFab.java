@@ -48,7 +48,7 @@ public final class SessionFab {
     private FrameLayout menu;
     private boolean menuOpen = false;
 
-    private static final int FAB_SIZE_DP = 56;
+    private static final int FAB_SIZE_DP = 48;
     private static final int EDGE_PAD_DP = 16;
     private static final int TAP_SLOP_DP = 8;
 
@@ -81,7 +81,7 @@ public final class SessionFab {
         FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.CENTER);
-        int p = dp(14);
+        int p = dp(12);
         iconLp.setMargins(p, p, p, p);
         container.addView(icon, iconLp);
 
@@ -94,7 +94,7 @@ public final class SessionFab {
         root.post(() -> {
             int rw = root.getWidth();
             fab.setX(rw - dp(FAB_SIZE_DP) - dp(EDGE_PAD_DP));
-            fab.setY(root.getHeight() / 3f);
+            fab.setY(dp(EDGE_PAD_DP));
         });
 
         fab.setOnTouchListener((v, ev) -> onFabTouch(ev));
@@ -115,7 +115,7 @@ public final class SessionFab {
             int rh = root.getHeight();
             if (rw <= 0 || rh <= 0) { root.post(this::resetPosition); return; }
             fab.setX(rw - dp(FAB_SIZE_DP) - dp(EDGE_PAD_DP));
-            fab.setY(rh / 3f);
+            fab.setY(dp(EDGE_PAD_DP));
         };
         if (root.getWidth() == 0 || root.getHeight() == 0) root.post(apply);
         else apply.run();

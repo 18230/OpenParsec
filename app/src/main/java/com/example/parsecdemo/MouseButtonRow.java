@@ -157,7 +157,7 @@ public final class MouseButtonRow extends LinearLayout {
         final int idleBg = 0, idleFg = 0, pressedBg = 1, pressedFg = 1;
 
         LinearLayout.LayoutParams lp = scroll
-                ? new LinearLayout.LayoutParams(dp(30), dp(132))
+                ? new LinearLayout.LayoutParams(dp(36), dp(132))
                 : new LinearLayout.LayoutParams(dp(48), dp(48));
         lp.gravity = Gravity.CENTER_VERTICAL;
         if (!scroll) { lp.leftMargin = dp(14); lp.rightMargin = dp(14); }
@@ -206,6 +206,9 @@ public final class MouseButtonRow extends LinearLayout {
                             // match (positive dy → positive ticks).
                             listener.onScrollDelta(0, ticks);
                             hasScrolled[0] = true;
+                            btn.rollBy(ticks);
+                            btn.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK,
+                                    android.view.HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
                         }
                         return true;
                     }
@@ -258,22 +261,58 @@ public final class MouseButtonRow extends LinearLayout {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         MouseGlyph(Context ctx, int which) { super(ctx); this.which = which; }
         void setPressedState(boolean v) { pressed = v; invalidate(); }
+        private float roll = 0f;
+        void rollBy(int ticks) {
+            roll = ((roll - ticks * 0.5f) % 14f + 14f) % 14f;
+            invalidate();
+        }
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
             int accent = 0xFF3B82F6;
             p.setStyle(Paint.Style.FILL);
             if (which == MOUSE_MIDDLE) {
-                p.setColor(pressed ? 0xCC9CA3AF : 0x99A0A0A0);
-                c.drawRoundRect(0, 0, w, h, w / 2f, w / 2f, p);
-                float cx = w / 2f, ah = w * 0.18f;
-                p.setColor(accent);
-                android.graphics.Path up = new android.graphics.Path();
-                up.moveTo(cx, h * 0.12f); up.lineTo(cx - ah, h * 0.12f + ah); up.lineTo(cx + ah, h * 0.12f + ah); up.close();
-                c.drawPath(up, p);
-                android.graphics.Path dn = new android.graphics.Path();
-                dn.moveTo(cx, h * 0.88f); dn.lineTo(cx - ah, h * 0.88f - ah); dn.lineTo(cx + ah, h * 0.88f - ah); dn.close();
-                c.drawPath(dn, p);
-                c.drawCircle(cx, h / 2f, w * 0.13f, p);
+                // UU-style wheel: a recessed slot with a ribbed wheel inside
+                // that visibly rolls as you drag.
+                float rad = w / 2f;
+                p.setColor(0xB3202124);
+                c.drawRoundRect(0, 0, w, h, rad, rad, p);
+                float inset = dp(5);
+                float wl = inset, wr = w - inset, wt = inset * 1.6f, wb = h - inset * 1.6f;
+                float wrad = (wr - wl) / 2f;
+                android.graphics.LinearGradient g = new android.graphics.LinearGradient(
+                        0, wt, 0, wb,
+                        new int[]{0xFF3A3A3D, 0xFFB8B8BC, 0xFFE6E6EA, 0xFFB8B8BC, 0xFF3A3A3D},
+                        new float[]{0f, 0.25f, 0.5f, 0.75f, 1f},
+                        android.graphics.Shader.TileMode.CLAMP);
+                p.setShader(g);
+                if (pressed) p.setAlpha(230);
+                c.drawRoundRect(wl, wt, wr, wb, wrad, wrad, p);
+                p.setShader(null);
+                p.setAlpha(255);
+                // Ribs: spaced on a virtual cylinder, compressed toward the ends.
+                c.save();
+                c.clipRect(wl, wt, wr, wb);
+                float cy = (wt + wb) / 2f, half = (wb - wt) / 2f;
+                p.setStrokeWidth(dp(1));
+                int ribs = 14;
+                double step = Math.PI / ribs;
+                for (int i = 0; i < ribs; i++) {
+                    double ang = -Math.PI / 2 + ((i + roll) % ribs) * step;
+                    if (ang < -Math.PI / 2 + 0.05 || ang > Math.PI / 2 - 0.05) continue;
+                    float y = cy + (float) Math.sin(ang) * half;
+                    float shade = (float) Math.cos(ang);
+                    int dark = (int) (40 + 60 * (1 - shade));
+                    p.setColor(android.graphics.Color.argb((int)(120 + 120 * shade), dark, dark, dark + 4));
+                    c.drawLine(wl + dp(3), y, wr - dp(3), y, p);
+                }
+                c.restore();
+                if (pressed) {
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(dp(2));
+                    p.setColor(0xFF3B82F6);
+                    c.drawRoundRect(dp(1), dp(1), w - dp(1), h - dp(1), rad, rad, p);
+                    p.setStyle(Paint.Style.FILL);
+                }
                 return;
             }
             float r = Math.min(w, h) / 2f;
