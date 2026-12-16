@@ -41,6 +41,13 @@ public final class MouseButtonRow extends LinearLayout {
     static final int MOUSE_RIGHT = 3;
 
     private final ButtonListener listener;
+    private View wheelView;
+    /** Vertical wheel strip, to be placed by the host layout. */
+    public View getWheelView() { return wheelView; }
+    @Override public void setVisibility(int v) {
+        super.setVisibility(v);
+        if (wheelView != null) wheelView.setVisibility(v);
+    }
 
     public MouseButtonRow(Context ctx, ButtonListener listener) {
         super(ctx);
@@ -53,10 +60,11 @@ public final class MouseButtonRow extends LinearLayout {
         setPadding(dp(4), dp(4), dp(4), dp(4));
         setClipChildren(false);
 
-        addView(makeDragHandle(ctx));
         addView(makeButton(ctx, "L", MOUSE_LEFT,   false));
         addView(makeButton(ctx, "R", MOUSE_RIGHT,  false));
-        addView(makeButton(ctx, "M", MOUSE_MIDDLE, true));
+        // The wheel lives on its own at the right edge (UU layout); the
+        // activity adds it to the root separately.
+        wheelView = makeButton(ctx, "M", MOUSE_MIDDLE, true);
     }
 
     private View makeDragHandle(Context ctx) {
@@ -149,11 +157,10 @@ public final class MouseButtonRow extends LinearLayout {
         final int idleBg = 0, idleFg = 0, pressedBg = 1, pressedFg = 1;
 
         LinearLayout.LayoutParams lp = scroll
-                ? new LinearLayout.LayoutParams(dp(46), dp(132))
-                : new LinearLayout.LayoutParams(dp(72), dp(72));
+                ? new LinearLayout.LayoutParams(dp(30), dp(132))
+                : new LinearLayout.LayoutParams(dp(48), dp(48));
         lp.gravity = Gravity.CENTER_VERTICAL;
-        lp.leftMargin = dp(6);
-        lp.rightMargin = dp(6);
+        if (!scroll) { lp.leftMargin = dp(14); lp.rightMargin = dp(14); }
         btn.setLayoutParams(lp);
 
         if (scroll) {

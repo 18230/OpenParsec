@@ -159,6 +159,8 @@ public final class SettingsPanel {
         misc.addView(rowToggle(a, "Show Mouse Buttons (L/M/R)", s.showMouseButtons(), s::showMouseButtons));
         addDivider(a, misc);
         misc.addView(rowToggle(a, "Shift tap = Ctrl+Space (Mac IME)", s.shiftSwitchesIme(), s::shiftSwitchesIme));
+        addDivider(a, misc);
+        misc.addView(rowToggle(a, "Ctrl acts as Cmd (Mac host)", s.swapCtrlCmd(), s::swapCtrlCmd));
         list.addView(misc);
 
         // About — version + manual update check

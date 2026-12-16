@@ -298,6 +298,7 @@ public class ParsecActivity extends Activity {
 
     private void buildMouseButtonRow() {
         if (mouseButtonRow != null) return;
+        settings.resetMouseRowPosition(); // fixed UU layout: bottom-center
         mouseButtonRow = new MouseButtonRow(this, new MouseButtonRow.ButtonListener() {
             @Override public void onButton(int parsecButton, boolean pressed) {
                 if (surface == null) return;
@@ -325,10 +326,15 @@ public class ParsecActivity extends Activity {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        lp.bottomMargin = dp(16);
+        lp.bottomMargin = dp(20);
         root.addView(mouseButtonRow, lp);
-        // Restore previously-saved drag position once the row has been measured.
-        mouseButtonRow.post(this::applyMouseRowSavedPosition);
+        View wheel = mouseButtonRow.getWheelView();
+        if (wheel != null) {
+            FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(dp(30), dp(132),
+                    Gravity.END | Gravity.CENTER_VERTICAL);
+            wlp.rightMargin = dp(20);
+            root.addView(wheel, wlp);
+        }
         updateMouseButtonRow();
     }
 
@@ -943,6 +949,31 @@ public class ParsecActivity extends Activity {
         int pk = KeyMap.fromAndroidKey(kc);
         if (pk == 0) return false;
         int a = event.getAction();
+        // Caps Lock: the Parsec macOS host can't toggle the Mac's caps state,
+        // so keep it locally and type letters with Shift while it's on.
+        if (pk == 57) {
+            if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                capsOn = !capsOn;
+                shiftAlone = false;
+            }
+            return true;
+        }
+        // Mac host: Ctrl acts as Cmd (Ctrl+C/V/Z/A...), Win/Cmd acts as Ctrl.
+        if (settings.swapCtrlCmd()) {
+            if (pk == 224) pk = 227; else if (pk == 228) pk = 231;
+            else if (pk == 227) pk = 224; else if (pk == 231) pk = 228;
+        }
+        if (pk >= 4 && pk <= 29 && capsOn) {
+            boolean userShift = event.isShiftPressed();
+            if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                shiftAlone = false;
+                if (!userShift) sendKey(225, true);
+                sendKey(pk, true);
+                sendKey(pk, false);
+                if (!userShift) sendKey(225, false);
+            }
+            return true;
+        }
         boolean isShift = kc == KeyEvent.KEYCODE_SHIFT_LEFT || kc == KeyEvent.KEYCODE_SHIFT_RIGHT;
         if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
             if (isShift) { shiftAlone = true; shiftDownAt = event.getEventTime(); }
@@ -966,6 +997,7 @@ public class ParsecActivity extends Activity {
         return true;
     }
     private boolean shiftAlone = false;
+    private boolean capsOn = false;
     private long shiftDownAt = 0L;
 
     @Override

@@ -97,6 +97,8 @@ public final class Settings {
     public boolean hideStatusBar() { return sp.getBoolean("hideStatusBar", true); }
     public void hideStatusBar(boolean v) { sp.edit().putBoolean("hideStatusBar", v).apply(); }
 
+    public boolean swapCtrlCmd() { return sp.getBoolean("swapCtrlCmd", true); }
+    public void swapCtrlCmd(boolean v) { sp.edit().putBoolean("swapCtrlCmd", v).apply(); }
     public boolean shiftSwitchesIme() { return sp.getBoolean("shiftSwitchesIme", true); }
     public void shiftSwitchesIme(boolean v) { sp.edit().putBoolean("shiftSwitchesIme", v).apply(); }
     public boolean showMouseButtons() { return sp.getBoolean("showMouseButtons", true); }
