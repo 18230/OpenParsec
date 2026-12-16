@@ -97,6 +97,8 @@ public final class Settings {
     public boolean hideStatusBar() { return sp.getBoolean("hideStatusBar", true); }
     public void hideStatusBar(boolean v) { sp.edit().putBoolean("hideStatusBar", v).apply(); }
 
+    public boolean showMouseButtons() { return sp.getBoolean("showMouseButtons", false); }
+    public void showMouseButtons(boolean v) { sp.edit().putBoolean("showMouseButtons", v).apply(); }
     public boolean showKeyboardButton() { return sp.getBoolean("showKeyboardButton", true); }
     public void showKeyboardButton(boolean v) { sp.edit().putBoolean("showKeyboardButton", v).apply(); }
 

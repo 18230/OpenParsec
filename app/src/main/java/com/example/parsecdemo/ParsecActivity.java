@@ -140,7 +140,17 @@ public class ParsecActivity extends Activity {
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                         | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
 
-        root = new FrameLayout(this);
+        root = new FrameLayout(this) {
+            @Override
+            public boolean dispatchKeyEventPreIme(KeyEvent event) {
+                // Runs BEFORE the tablet's input method sees the key, so a
+                // physical Shift/Ctrl/Cmd never gets eaten by Sogou/Baidu etc.
+                if (handlePhysicalKey(event)) return true;
+                return super.dispatchKeyEventPreIme(event);
+            }
+        };
+        root.setFocusable(true);
+        root.setFocusableInTouchMode(true);
         root.setBackgroundColor(Color.BLACK);
         // Allow FAB shadow + cursor view to render at any edge of the viewport
         // (default FrameLayout clips children to its padding box).
@@ -161,8 +171,7 @@ public class ParsecActivity extends Activity {
         buildSessionFab();
 
         cursorView = makeCursor();
-        FrameLayout.LayoutParams cursorLp = new FrameLayout.LayoutParams(
-                cursorSizePx(), cursorSizePx());
+        FrameLayout.LayoutParams cursorLp = (FrameLayout.LayoutParams) cursorView.getLayoutParams();
         cursorView.setVisibility(View.GONE);
         root.addView(cursorView, cursorLp);
 
@@ -172,6 +181,7 @@ public class ParsecActivity extends Activity {
         clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
 
         setContentView(root);
+        root.requestFocus();
         applyImmersive(); // re-apply now that root exists so insets are consumed
 
         // React to layout changes (fold/unfold, rotation, IME). Pushes new dimensions
@@ -332,7 +342,8 @@ public class ParsecActivity extends Activity {
     private void updateMouseButtonRow() {
         if (mouseButtonRow == null) return;
         // Show only in touchpad mode; in direct mode the user taps the screen directly.
-        mouseButtonRow.setVisibility(settings.isTouchpadMode() && !settings.noOverlay()
+        mouseButtonRow.setVisibility(settings.isTouchpadMode() && settings.showMouseButtons()
+                && !settings.noOverlay()
                 ? View.VISIBLE : View.GONE);
     }
 
@@ -561,11 +572,8 @@ public class ParsecActivity extends Activity {
 
         // --- Host cursor image -> local pointer (hardware mouse + touchpad) ---
         try {
-            int v = parsec.clientGetCursorVersion();
-            if (v != lastCursorVersion) {
-                lastCursorVersion = v;
-                updateHostCursor();
-            }
+            // Host cursor images proved unreliable (Mac host sent an
+            // invisible one); keep a local arrow instead.
         } catch (Throwable ignored) {}
 
         // --- Controller rumble (host -> client) ---
@@ -882,27 +890,28 @@ public class ParsecActivity extends Activity {
         rebuildSessionFab();
     }
 
+    /** Forward a key from a real (non-virtual) keyboard straight to the host,
+     *  with true down/up so lone modifiers and chords work. */
+    private boolean handlePhysicalKey(KeyEvent event) {
+        if (event.getDevice() == null || event.getDevice().isVirtual()) return false;
+        if ((event.getSource() & android.view.InputDevice.SOURCE_KEYBOARD)
+                != android.view.InputDevice.SOURCE_KEYBOARD) return false;
+        int kc = event.getKeyCode();
+        if (kc == KeyEvent.KEYCODE_BACK || kc == KeyEvent.KEYCODE_VOLUME_UP
+                || kc == KeyEvent.KEYCODE_VOLUME_DOWN || kc == KeyEvent.KEYCODE_POWER) return false;
+        int pk = KeyMap.fromAndroidKey(kc);
+        if (pk == 0) return false;
+        int a = event.getAction();
+        if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) sendKey(pk, true);
+        else if (a == KeyEvent.ACTION_UP) sendKey(pk, false);
+        return true;
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         // Forward physical gamepad button presses straight to Parsec.
         if (GamepadInputHandler.handleKeyEvent(parsec, event)) return true;
-        // Physical keyboard: forward every key (incl. lone Shift/Ctrl/Cmd and
-        // chords) straight to the host with real down/up, without needing the
-        // on-screen keyboard button or going through the tablet's IME.
-        if (event.getDevice() != null && !event.getDevice().isVirtual()
-                && (event.getSource() & android.view.InputDevice.SOURCE_KEYBOARD)
-                        == android.view.InputDevice.SOURCE_KEYBOARD
-                && event.getKeyCode() != KeyEvent.KEYCODE_BACK
-                && event.getKeyCode() != KeyEvent.KEYCODE_VOLUME_UP
-                && event.getKeyCode() != KeyEvent.KEYCODE_VOLUME_DOWN) {
-            int pk = KeyMap.fromAndroidKey(event.getKeyCode());
-            if (pk != 0) {
-                int a = event.getAction();
-                if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) sendKey(pk, true);
-                else if (a == KeyEvent.ACTION_UP) sendKey(pk, false);
-                return true;
-            }
-        }
+        if (handlePhysicalKey(event)) return true;
         return super.dispatchKeyEvent(event);
     }
 
@@ -1249,13 +1258,7 @@ public class ParsecActivity extends Activity {
         if (surface == null || Build.VERSION.SDK_INT < 24) return;
         try {
             PointerIcon icon;
-            if (lastRelativeMode) {
-                icon = PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL);
-            } else if (hostCursorBitmap != null) {
-                icon = PointerIcon.create(hostCursorBitmap, hostCursorHotX, hostCursorHotY);
-            } else {
-                icon = PointerIcon.getSystemIcon(this, PointerIcon.TYPE_ARROW);
-            }
+            icon = PointerIcon.getSystemIcon(this, PointerIcon.TYPE_ARROW);
             surface.setPointerIcon(icon);
         } catch (Throwable ignored) {}
     }
@@ -1263,11 +1266,30 @@ public class ParsecActivity extends Activity {
     private View makeCursor() {
         ImageView v = new ImageView(this);
         v.setScaleType(ImageView.ScaleType.FIT_XY);
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(0x80FFFFFF);
-        g.setStroke(dp(2), getResources().getColor(R.color.opAccent));
-        v.setBackground(g);
+        // Classic arrow pointer (white fill, black outline), tip = hotspot.
+        float k = dp(1) * Math.max(0.5f, settings.cursorScale());
+        int w = Math.round(14 * k) + 2, h = Math.round(22 * k) + 2;
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Path path = new android.graphics.Path();
+        float[][] pts = {{0,0},{0,17},{4,13},{7,20},{10,19},{7,12},{12,12}};
+        path.moveTo(1 + pts[0][0] * k, 1 + pts[0][1] * k);
+        for (int i = 1; i < pts.length; i++) path.lineTo(1 + pts[i][0] * k, 1 + pts[i][1] * k);
+        path.close();
+        android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(Color.WHITE);
+        c.drawPath(path, fill);
+        android.graphics.Paint stroke = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        stroke.setColor(Color.BLACK);
+        stroke.setStyle(android.graphics.Paint.Style.STROKE);
+        stroke.setStrokeWidth(Math.max(1f, k));
+        stroke.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        c.drawPath(path, stroke);
+        v.setImageBitmap(b);
+        hostCursorBitmap = b;
+        hostCursorHotX = 1;
+        hostCursorHotY = 1;
+        v.setLayoutParams(new FrameLayout.LayoutParams(w, h));
         return v;
     }
 
