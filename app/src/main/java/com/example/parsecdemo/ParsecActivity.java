@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -18,6 +19,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -29,6 +31,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -102,6 +105,9 @@ public class ParsecActivity extends Activity {
     /** Tracks the last relative-mode value pushed to the surface so we only
      *  toggle the cursor view / mode on an actual change. */
     private boolean lastRelativeMode = false;
+    private int lastCursorVersion = -1;
+    private Bitmap hostCursorBitmap;
+    private float hostCursorHotX, hostCursorHotY;
 
     // ----- Auto-reconnect watchdog -----
     /** Looper handler that runs the health check on the main thread. */
@@ -207,11 +213,7 @@ public class ParsecActivity extends Activity {
             surface.setTrackpadListener((x, y, visible) -> {
                 if (cursorView == null) return;
                 if (!visible) { cursorView.setVisibility(View.GONE); return; }
-                int size = cursorView.getWidth();
-                if (size == 0) size = cursorSizePx();
-                cursorView.setTranslationX(x - size / 2f);
-                cursorView.setTranslationY(y - size / 2f);
-                cursorView.setVisibility(View.VISIBLE);
+                placeCursorView(x, y);
             });
             root.addView(surface, 0, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -554,7 +556,17 @@ public class ParsecActivity extends Activity {
             if (surface != null) surface.setRelativeMouseMode(rel);
             // In pointer-lock the host draws its own cursor; hide ours.
             if (rel && cursorView != null) cursorView.setVisibility(View.GONE);
+            applyPointerIcon();
         }
+
+        // --- Host cursor image -> local pointer (hardware mouse + touchpad) ---
+        try {
+            int v = parsec.clientGetCursorVersion();
+            if (v != lastCursorVersion) {
+                lastCursorVersion = v;
+                updateHostCursor();
+            }
+        } catch (Throwable ignored) {}
 
         // --- Controller rumble (host -> client) ---
         try {
@@ -742,11 +754,7 @@ public class ParsecActivity extends Activity {
         surface.setTrackpadListener((x, y, visible) -> {
             if (cursorView == null) return;
             if (!visible) { cursorView.setVisibility(View.GONE); return; }
-            int size = cursorView.getWidth();
-            if (size == 0) size = cursorSizePx();
-            cursorView.setTranslationX(x - size / 2f);
-            cursorView.setTranslationY(y - size / 2f);
-            cursorView.setVisibility(View.VISIBLE);
+            placeCursorView(x, y);
         });
         root.addView(surface, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -826,11 +834,7 @@ public class ParsecActivity extends Activity {
                     surface.setTrackpadListener((x, y, visible) -> {
                         if (cursorView == null) return;
                         if (!visible) { cursorView.setVisibility(View.GONE); return; }
-                        int size = cursorView.getWidth();
-                        if (size == 0) size = cursorSizePx();
-                        cursorView.setTranslationX(x - size / 2f);
-                        cursorView.setTranslationY(y - size / 2f);
-                        cursorView.setVisibility(View.VISIBLE);
+                        placeCursorView(x, y);
                     });
                     root.addView(surface, 0, new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -882,6 +886,23 @@ public class ParsecActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         // Forward physical gamepad button presses straight to Parsec.
         if (GamepadInputHandler.handleKeyEvent(parsec, event)) return true;
+        // Physical keyboard: forward every key (incl. lone Shift/Ctrl/Cmd and
+        // chords) straight to the host with real down/up, without needing the
+        // on-screen keyboard button or going through the tablet's IME.
+        if (event.getDevice() != null && !event.getDevice().isVirtual()
+                && (event.getSource() & android.view.InputDevice.SOURCE_KEYBOARD)
+                        == android.view.InputDevice.SOURCE_KEYBOARD
+                && event.getKeyCode() != KeyEvent.KEYCODE_BACK
+                && event.getKeyCode() != KeyEvent.KEYCODE_VOLUME_UP
+                && event.getKeyCode() != KeyEvent.KEYCODE_VOLUME_DOWN) {
+            int pk = KeyMap.fromAndroidKey(event.getKeyCode());
+            if (pk != 0) {
+                int a = event.getAction();
+                if (a == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) sendKey(pk, true);
+                else if (a == KeyEvent.ACTION_UP) sendKey(pk, false);
+                return true;
+            }
+        }
         return super.dispatchKeyEvent(event);
     }
 
@@ -1179,8 +1200,69 @@ public class ParsecActivity extends Activity {
         // which the layout listener already provides.
     }
 
+    /** Position the touchpad cursor view so its hotspot sits at (x, y). */
+    private void placeCursorView(float x, float y) {
+        if (cursorView == null) return;
+        if (hostCursorBitmap != null) {
+            cursorView.setTranslationX(x - hostCursorHotX);
+            cursorView.setTranslationY(y - hostCursorHotY);
+        } else {
+            int size = cursorView.getWidth();
+            if (size == 0) size = cursorSizePx();
+            cursorView.setTranslationX(x - size / 2f);
+            cursorView.setTranslationY(y - size / 2f);
+        }
+        cursorView.setVisibility(View.VISIBLE);
+    }
+
+    /** Pull the host's cursor image and show it as the real pointer: as the
+     *  Android PointerIcon for a hardware mouse, and as the touchpad cursor. */
+    private void updateHostCursor() {
+        if (parsec == null) return;
+        int[] meta = new int[5];
+        int[] px = parsec.clientGetCursorImage(meta);
+        if (px == null || meta[0] <= 0 || meta[1] <= 0 || px.length < meta[0] * meta[1]) return;
+        int w = meta[0], h = meta[1];
+        Bitmap src = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+        // Host cursors come at host pixel size; render at a sane on-screen size.
+        float target = dp(32) * settings.cursorScale();
+        float scale = target / Math.max(w, h);
+        if (scale <= 0f) scale = 1f;
+        int sw = Math.max(1, Math.round(w * scale));
+        int sh = Math.max(1, Math.round(h * scale));
+        hostCursorBitmap = (sw == w && sh == h) ? src : Bitmap.createScaledBitmap(src, sw, sh, true);
+        hostCursorHotX = Math.min(sw - 1, meta[2] * scale);
+        hostCursorHotY = Math.min(sh - 1, meta[3] * scale);
+        if (cursorView instanceof ImageView) {
+            ImageView iv = (ImageView) cursorView;
+            iv.setBackground(null);
+            iv.setImageBitmap(hostCursorBitmap);
+            ViewGroup.LayoutParams lp = iv.getLayoutParams();
+            if (lp != null) { lp.width = sw; lp.height = sh; iv.setLayoutParams(lp); }
+        }
+        applyPointerIcon();
+    }
+
+    /** Hardware mouse pointer: host cursor image when we have one, a plain
+     *  arrow before that, none while the host has the pointer locked. */
+    private void applyPointerIcon() {
+        if (surface == null || Build.VERSION.SDK_INT < 24) return;
+        try {
+            PointerIcon icon;
+            if (lastRelativeMode) {
+                icon = PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL);
+            } else if (hostCursorBitmap != null) {
+                icon = PointerIcon.create(hostCursorBitmap, hostCursorHotX, hostCursorHotY);
+            } else {
+                icon = PointerIcon.getSystemIcon(this, PointerIcon.TYPE_ARROW);
+            }
+            surface.setPointerIcon(icon);
+        } catch (Throwable ignored) {}
+    }
+
     private View makeCursor() {
-        View v = new View(this);
+        ImageView v = new ImageView(this);
+        v.setScaleType(ImageView.ScaleType.FIT_XY);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(0x80FFFFFF);
@@ -1227,7 +1309,7 @@ public class ParsecActivity extends Activity {
         surface.setSensitivity(settings.mouseSensitivity());
         surface.setScrollSensitivity(settings.scrollSensitivity());
         surface.setHostDimensions(settings.hostWidth(), settings.hostHeight());
-        if (cursorView != null) {
+        if (cursorView != null && hostCursorBitmap == null) {
             int sz = cursorSizePx();
             ViewGroup.LayoutParams lp = cursorView.getLayoutParams();
             if (lp != null) {
@@ -1236,6 +1318,7 @@ public class ParsecActivity extends Activity {
             }
         }
         if (fab != null) fab.setVisible(!settings.noOverlay());
+        applyPointerIcon();
         updateMouseButtonRow();
         updateKeyboardButton();
         // Re-apply orientation in case user changed it from the in-session

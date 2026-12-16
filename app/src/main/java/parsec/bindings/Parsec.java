@@ -58,6 +58,10 @@ public class Parsec {
     public native void clientPollEvents();
     /** True when the host has requested relative (pointer-lock / FPS) mouse mode. */
     public native boolean clientGetCursorRelative();
+    /** Bumps every time the host sends a new cursor image. */
+    public native int clientGetCursorVersion();
+    /** Latest host cursor as ARGB pixels; meta = {w, h, hotX, hotY, version}. */
+    public native int[] clientGetCursorImage(int[] meta);
     /** Packed (motorBig<<8 | motorSmall) if a new rumble is pending, else -1. */
     public native int clientPollRumble();
     /** Latest host user-data (clipboard) text, or null. Clears on read. */

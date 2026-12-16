@@ -21,6 +21,12 @@ static volatile int g_rumbleSmall = 0;      // last small-motor rumble value (0-
 static volatile int g_rumbleNew = 0;        // 1 if an unconsumed rumble event is pending
 static pthread_mutex_t g_clipLock = PTHREAD_MUTEX_INITIALIZER;
 static char *g_pendingClipboard = NULL;     // owned malloc'd copy of latest host user-data text
+/* Host cursor image (RGBA from the host), handed to Java as ARGB pixels so the
+ * app can show the real host pointer instead of nothing / a placeholder dot. */
+static pthread_mutex_t g_curLock = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t *g_curImg = NULL;
+static int g_curW = 0, g_curH = 0, g_curHotX = 0, g_curHotY = 0;
+static volatile int g_curVersion = 0;
 
 /* User-data message id used for clipboard interop. The official Parsec
  * desktop host's reserved clipboard id isn't in this public header, so the
@@ -338,7 +344,26 @@ Java_parsec_bindings_Parsec_clientPollEvents(JNIEnv *env, jobject instance)
                 // avoid leaking it.
                 if (evt.cursor.cursor.imageUpdate && evt.cursor.key) {
                     void *buf = ParsecGetBuffer(parsec, evt.cursor.key);
-                    if (buf) ParsecFree(buf);
+                    if (buf) {
+                        int w = evt.cursor.cursor.width, h = evt.cursor.cursor.height;
+                        size_t need = (size_t) w * (size_t) h * 4;
+                        if (w > 0 && h > 0 && w <= 512 && h <= 512
+                                && evt.cursor.cursor.size >= need) {
+                            uint8_t *copy = (uint8_t *) malloc(need);
+                            if (copy) {
+                                memcpy(copy, buf, need);
+                                pthread_mutex_lock(&g_curLock);
+                                free(g_curImg);
+                                g_curImg = copy;
+                                g_curW = w; g_curH = h;
+                                g_curHotX = evt.cursor.cursor.hotX;
+                                g_curHotY = evt.cursor.cursor.hotY;
+                                g_curVersion++;
+                                pthread_mutex_unlock(&g_curLock);
+                            }
+                        }
+                        ParsecFree(buf);
+                    }
                 }
                 break;
             case CLIENT_EVENT_RUMBLE:
@@ -364,6 +389,41 @@ Java_parsec_bindings_Parsec_clientPollEvents(JNIEnv *env, jobject instance)
                 break;
         }
     }
+}
+
+JNIEXPORT jint JNICALL
+Java_parsec_bindings_Parsec_clientGetCursorVersion(JNIEnv *env, jobject instance)
+{
+    return (jint) g_curVersion;
+}
+
+/** Fills meta[0..4] = {width, height, hotX, hotY, version} and returns the
+ *  latest host cursor as ARGB ints (Bitmap.Config.ARGB_8888), or null. */
+JNIEXPORT jintArray JNICALL
+Java_parsec_bindings_Parsec_clientGetCursorImage(JNIEnv *env, jobject instance, jintArray meta)
+{
+    jintArray out = NULL;
+    pthread_mutex_lock(&g_curLock);
+    if (g_curImg && g_curW > 0 && g_curH > 0) {
+        int n = g_curW * g_curH;
+        jint *px = (jint *) malloc((size_t) n * sizeof(jint));
+        if (px) {
+            for (int i = 0; i < n; i++) {
+                const uint8_t *c = g_curImg + (size_t) i * 4;
+                px[i] = (jint) (((uint32_t) c[3] << 24) | ((uint32_t) c[0] << 16)
+                        | ((uint32_t) c[1] << 8) | (uint32_t) c[2]);
+            }
+            out = (*env)->NewIntArray(env, n);
+            if (out) (*env)->SetIntArrayRegion(env, out, 0, n, px);
+            free(px);
+            if (meta && (*env)->GetArrayLength(env, meta) >= 5) {
+                jint m[5] = { g_curW, g_curH, g_curHotX, g_curHotY, g_curVersion };
+                (*env)->SetIntArrayRegion(env, meta, 0, 5, m);
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_curLock);
+    return out;
 }
 
 JNIEXPORT jboolean JNICALL

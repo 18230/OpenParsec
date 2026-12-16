@@ -71,7 +71,21 @@ final class KeyMap {
             case KeyEvent.KEYCODE_MOVE_END: return KEY_END;
             case KeyEvent.KEYCODE_PAGE_UP: return KEY_PAGEUP;
             case KeyEvent.KEYCODE_PAGE_DOWN: return KEY_PAGEDOWN;
-            default: return 0;
+            case KeyEvent.KEYCODE_INSERT: return 73;
+            case KeyEvent.KEYCODE_CAPS_LOCK: return 57;
+            case KeyEvent.KEYCODE_CTRL_LEFT: return 224;
+            case KeyEvent.KEYCODE_SHIFT_LEFT: return 225;
+            case KeyEvent.KEYCODE_ALT_LEFT: return 226;
+            case KeyEvent.KEYCODE_META_LEFT: return 227;
+            case KeyEvent.KEYCODE_CTRL_RIGHT: return 228;
+            case KeyEvent.KEYCODE_SHIFT_RIGHT: return 229;
+            case KeyEvent.KEYCODE_ALT_RIGHT: return 230;
+            case KeyEvent.KEYCODE_META_RIGHT: return 231;
+            case KeyEvent.KEYCODE_NUMPAD_ENTER: return KEY_ENTER;
+            default:
+                if (code >= KeyEvent.KEYCODE_F1 && code <= KeyEvent.KEYCODE_F12)
+                    return 58 + (code - KeyEvent.KEYCODE_F1);
+                return 0;
         }
     }
 
